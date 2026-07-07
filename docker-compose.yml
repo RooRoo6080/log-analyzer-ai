@@ -1,0 +1,27 @@
+services:
+  agent:
+    build: .
+    read_only: true
+    stdin_open: true
+    tty: true
+    tmpfs:
+      - /tmp:noexec,size=64m
+    volumes:
+      - ./logs:/logs:ro
+      - ./openrouter_key.txt:/run/secrets/openrouter_key:ro
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "0.5"
+          pids: 64
+    networks:
+      - agent-net
+
+networks:
+  agent-net:
+    driver: bridge

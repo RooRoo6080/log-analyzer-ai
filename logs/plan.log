@@ -1,0 +1,25 @@
+2024-03-15T10:22:01Z [INFO] Terraform v1.7.4
+2024-03-15T10:22:01Z [INFO] Initializing provider plugins...
+2024-03-15T10:22:03Z [INFO] - Finding hashicorp/aws versions matching "~> 5.0"...
+2024-03-15T10:22:05Z [INFO] - Installing hashicorp/aws v5.39.1...
+2024-03-15T10:22:08Z [INFO] Terraform has been successfully initialized!
+2024-03-15T10:22:10Z [INFO] Planning...
+2024-03-15T10:22:12Z [INFO] aws_instance.web: Refreshing state... [id=i-0abc123def456]
+2024-03-15T10:22:14Z [WARN] aws_instance.web: Instance i-0abc123def456 has been terminated outside of Terraform
+2024-03-15T10:22:15Z [INFO] aws_s3_bucket.logs: Refreshing state... [id=my-app-logs-bucket]
+2024-03-15T10:22:16Z [ERROR] Error: Error creating S3 bucket: BucketAlreadyOwnedByYou: Your previous request to create the named bucket succeeded and you already own it.
+2024-03-15T10:22:16Z [ERROR]   with aws_s3_bucket.backup,
+2024-03-15T10:22:16Z [ERROR]   on main.tf line 42, in resource "aws_s3_bucket" "backup":
+2024-03-15T10:22:16Z [ERROR]   42:   bucket = "my-app-backup-bucket"
+2024-03-15T10:22:18Z [INFO] Plan: 3 to add, 1 to change, 1 to destroy.
+2024-03-15T10:22:19Z [WARN] Note: Objects have changed outside of Terraform
+2024-03-15T10:22:20Z [INFO] aws_security_group.web: Creating...
+2024-03-15T10:22:22Z [ERROR] Error: Error creating Security Group: InvalidGroup.Duplicate: The security group 'web-sg' already exists for VPC 'vpc-0123456789abcdef0'
+2024-03-15T10:22:22Z [ERROR]   with aws_security_group.web,
+2024-03-15T10:22:22Z [ERROR]   on security.tf line 15, in resource "aws_security_group" "web":
+2024-03-15T10:22:22Z [ERROR]   15:   name = "web-sg"
+2024-03-15T10:22:24Z [INFO] Apply complete! Resources: 1 added, 1 changed, 1 destroyed.
+2024-03-15T10:22:25Z [WARN] Warning: Applied changes may be incomplete
+2024-03-15T10:22:25Z [INFO] Outputs:
+2024-03-15T10:22:25Z [INFO]   instance_ip = "10.0.1.42"
+2024-03-15T10:22:25Z [INFO]   bucket_arn = "arn:aws:s3:::my-app-logs-bucket"
