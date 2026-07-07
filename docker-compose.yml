@@ -1,27 +1,15 @@
-services:
-  agent:
-    build: .
-    read_only: true
-    stdin_open: true
-    tty: true
-    tmpfs:
-      - /tmp:noexec,size=64m
-    volumes:
-      - ./logs:/logs:ro
-      - ./openrouter_key.txt:/run/secrets/openrouter_key:ro
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-          cpus: "0.5"
-          pids: 64
-    networks:
-      - agent-net
+version: '3.8'
 
-networks:
-  agent-net:
-    driver: bridge
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+    ports:
+      - "3001:3001"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./openrouter_key.txt:/app/openrouter_key.txt:ro
+    environment:
+      - NODE_ENV=production
+    restart: unless-stopped

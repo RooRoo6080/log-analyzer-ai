@@ -42,6 +42,12 @@ app.post('/api/sessions', upload.single('logfile'), (req, res) => {
   });
 });
 
+// Serve frontend in production
+app.use(express.static(path.join(__dirname, '../client/dist')));
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, '../client/dist/index.html'));
+});
+
 // Track active Docker processes and their stdout line buffers
 const activeProcesses = {};
 const stdoutBuffers = {};

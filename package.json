@@ -1,0 +1,16 @@
+{
+  "name": "log-analyzer-ai",
+  "version": "1.0.0",
+  "description": "A sandboxed LLM agent that answers natural-language questions about Terraform/CI log files. Runs in Docker, uses OpenRouter, exposes only read-only shell commands to the model.",
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"npm start --prefix server\" \"npm run dev --prefix client\"",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "concurrently": "^10.0.3"
+  }
+}
