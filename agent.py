@@ -169,7 +169,7 @@ def agent(question: str):
         # If no tool calls, we're done
         tool_calls = assistant_msg.get("tool_calls")
         if not tool_calls:
-            print("\n" + (assistant_msg.get("content") or ""))
+            print("\n" + (assistant_msg.get("content") or ""), flush=True)
             break
 
         for tc in tool_calls:
@@ -192,11 +192,8 @@ def agent(question: str):
     else:
         print("\n[agent reached tool-call limit]")
 
-    # Print commands for traceability
-    if commands_run:
-        print("\n--- Commands executed ---")
-        for i, c in enumerate(commands_run, 1):
-            print(f"  {i}. {c}")
+    # Signal end of turn for the backend
+    print("\n__TURN_END__", flush=True)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
