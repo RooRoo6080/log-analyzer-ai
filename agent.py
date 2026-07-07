@@ -96,7 +96,10 @@ def validate_command(cmd: str) -> str | None:
 def run_shell(cmd: str) -> str:
     err = validate_command(cmd)
     if err:
-        return f"BLOCKED: {err}"
+        msg = f"BLOCKED: {err}"
+        print(json.dumps({"tool": "run_shell", "cmd": cmd, "exit": -1,
+                           "output": msg}), file=sys.stderr, flush=True)
+        return msg
     result = None
     try:
         result = subprocess.run(

@@ -1,22 +1,23 @@
-:root {
-  /* VS Code Dark+ palette */
-  --bg-editor: #1e1e2e;
-  --bg-sidebar: #181825;
-  --bg-sidebar-hover: #313244;
-  --bg-input: #313244;
-  --bg-surface: #252536;
-  --text-main: #cdd6f4;
-  --text-muted: #6c7086;
-  --text-subtle: #a6adc8;
-  --accent: #89b4fa;
-  --accent-hover: #74c7ec;
-  --border: #313244;
-  --error: #f38ba8;
-  --success: #a6e3a1;
-  --yellow: #f9e2af;
-}
-
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root {
+  /* Exact VS Code Dark theme */
+  --bg-editor: #1E1E1E;
+  --bg-sidebar: #252526;
+  --bg-sidebar-hover: #2A2D2E;
+  --bg-input: #3C3C3C;
+  --bg-surface: #2D2D30;
+  --bg-activitybar: #333333;
+  --text-main: #D4D4D4;
+  --text-muted: #858585;
+  --text-subtle: #CCCCCC;
+  --accent: #007ACC;
+  --accent-hover: #1A8CD8;
+  --border: #3C3C3C;
+  --error: #F14C4C;
+  --success: #89D185;
+  --yellow: #CCA700;
+}
 
 * {
   box-sizing: border-box;
@@ -104,7 +105,7 @@ body {
 }
 
 .tab-item.active {
-  background: rgba(137, 180, 250, 0.08);
+  background: var(--bg-sidebar-hover);
   color: var(--text-main);
   border-left-color: var(--accent);
 }
@@ -166,7 +167,7 @@ body {
   cursor: pointer;
   display: inline-block;
   background: var(--accent);
-  color: #11111b;
+  color: #ffffff;
   padding: 8px 20px;
   border-radius: 4px;
   margin-top: 16px;

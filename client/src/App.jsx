@@ -114,7 +114,18 @@ function Chat({ session, setSessions }) {
     const onStdout  = (d) => append({ kind: 'agent', text: d.text });
     const onToolS   = (d) => append({ kind: 'tool', cmd: d.cmd, pending: true, exit: null });
     const onToolR   = (d) => completeTool(d.cmd, d.exit, d.output || '');
-    const onTurnEnd = ()  => setBusy(false);
+    const onTurnEnd = () => {
+      setBusy(false);
+      // Safety net: force-complete any tools still stuck on pending
+      setSessions(prev => prev.map(s => {
+        if (s.id !== session.id) return s;
+        const hasPending = s.log.some(e => e.kind === 'tool' && e.pending);
+        if (!hasPending) return s;
+        return { ...s, log: s.log.map(e =>
+          e.kind === 'tool' && e.pending ? { ...e, pending: false, exit: null, output: '' } : e
+        )};
+      }));
+    };
     const onClosed  = ()  => { setBusy(false); append({ kind: 'system', text: 'Session ended.' }); };
     const onError   = (d) => { setBusy(false); append({ kind: 'system', text: `Error: ${d.message}` }); };
 
