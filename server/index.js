@@ -33,7 +33,6 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
-// API endpoint to create a session
 app.post('/api/sessions', upload.single('logfile'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   res.json({
@@ -42,8 +41,9 @@ app.post('/api/sessions', upload.single('logfile'), (req, res) => {
   });
 });
 
-// Manage active Docker processes
+// Track active Docker processes and their stdout line buffers
 const activeProcesses = {};
+const stdoutBuffers = {};
 
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
@@ -52,69 +52,92 @@ io.on('connection', (socket) => {
     socket.join(sessionId);
     console.log(`Socket ${socket.id} joined session ${sessionId}`);
 
-    if (!activeProcesses[sessionId]) {
-      const sessionPath = path.join(SESSIONS_DIR, sessionId);
+    if (activeProcesses[sessionId]) return; // already running
+
+    const sessionPath = path.join(SESSIONS_DIR, sessionId);
+    const dockerArgs = [
+      'run', '-i', '--rm',
+      '-v', `${sessionPath}:/logs:ro`,
+      '-v', `${path.join(__dirname, '..', 'openrouter_key.txt')}:/run/secrets/openrouter_key:ro`,
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges:true',
+      'log-analyzer-ai-agent'
+    ];
+
+    console.log(`Starting agent for session ${sessionId}...`);
+    const child = spawn('docker', dockerArgs);
+    activeProcesses[sessionId] = child;
+    stdoutBuffers[sessionId] = '';
+
+    // ── stdout: line-buffered processing ─────────────────────────────
+    child.stdout.on('data', (chunk) => {
+      stdoutBuffers[sessionId] += chunk.toString();
       
-      // Spawn docker container
-      // Note: we use -i to keep stdin open. -t is not strictly needed and can cause weird character encoding.
-      const dockerArgs = [
-        'run', '-i', '--rm',
-        '-v', `${sessionPath}:/logs:ro`,
-        // Include the secrets volume for openrouter key
-        '-v', `${path.join(__dirname, '..', 'openrouter_key.txt')}:/run/secrets/openrouter_key:ro`,
-        '--cap-drop=ALL',
-        '--security-opt=no-new-privileges:true',
-        'log-analyzer-ai-agent'
-      ];
+      // Process complete lines
+      let lines = stdoutBuffers[sessionId].split('\n');
+      // Keep the last incomplete line in the buffer
+      stdoutBuffers[sessionId] = lines.pop();
 
-      console.log(`Starting agent for session ${sessionId}...`);
-      const child = spawn('docker', dockerArgs);
-      activeProcesses[sessionId] = child;
-
-      child.stdout.on('data', (data) => {
-        const text = data.toString();
-        // Check for __TURN_END__
-        if (text.includes('__TURN_END__')) {
-            const cleaned = text.replace('__TURN_END__', '');
-            if (cleaned.trim()) {
-                io.to(sessionId).emit('agent-message', { text: cleaned });
-            }
+      for (const line of lines) {
+        // Skip noise
+        if (line.trim() === '' || 
+            line.trim() === '?' || 
+            line.includes('Log Analyzer Agent (type') ||
+            line.includes('__TURN_END__')) {
+          
+          if (line.includes('__TURN_END__')) {
             io.to(sessionId).emit('turn-end');
-        } else {
-            // Also ignore the prompt "? "
-            if (text.trim() === '?' || text.trim() === 'Log Analyzer Agent (type \'quit\' to exit)\n?') {
-                // Initial prompt, we can ignore
-            } else {
-                io.to(sessionId).emit('agent-message', { text });
-            }
+          }
+          continue;
         }
-      });
 
-      child.stderr.on('data', (data) => {
-        const lines = data.toString().split('\n');
-        for (const line of lines) {
-            if (!line.trim()) continue;
-            try {
-                // Try parsing as JSON (tool calls)
-                const parsed = JSON.parse(line);
-                io.to(sessionId).emit('agent-tool', parsed);
-            } catch (e) {
-                // If not JSON, it might be the "  ▸ run_shell:" string or other stderr
-                if (line.includes('▸ run_shell:')) {
-                   io.to(sessionId).emit('agent-tool-start', { cmd: line.replace('  ▸ run_shell:', '').trim() });
-                } else {
-                   console.error(`[Session ${sessionId} stderr]:`, line);
-                }
-            }
+        // Skip "--- Commands executed ---" and numbered command lines from older builds
+        if (line.includes('--- Commands executed ---') || /^\s+\d+\.\s/.test(line)) {
+          continue;
         }
-      });
 
-      child.on('close', (code) => {
-        console.log(`Session ${sessionId} exited with code ${code}`);
-        io.to(sessionId).emit('session-closed');
-        delete activeProcesses[sessionId];
-      });
-    }
+        io.to(sessionId).emit('agent-stdout', { text: line });
+      }
+    });
+
+    // ── stderr: structured tool events ───────────────────────────────
+    child.stderr.on('data', (chunk) => {
+      const lines = chunk.toString().split('\n');
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.tool === 'run_shell') {
+            io.to(sessionId).emit('tool-result', {
+              cmd: parsed.cmd,
+              exit: parsed.exit,
+              output: parsed.output || '',
+            });
+          }
+        } catch (e) {
+          if (line.includes('▸ run_shell:')) {
+            const cmd = line.replace(/.*▸ run_shell:\s*/, '').trim();
+            io.to(sessionId).emit('tool-start', { cmd });
+          } else {
+            console.error(`[${sessionId}]`, line);
+          }
+        }
+      }
+    });
+
+    child.on('close', (code) => {
+      console.log(`Session ${sessionId} exited (code ${code})`);
+      io.to(sessionId).emit('session-closed');
+      delete activeProcesses[sessionId];
+      delete stdoutBuffers[sessionId];
+    });
+
+    child.on('error', (err) => {
+      console.error(`Session ${sessionId} spawn error:`, err.message);
+      io.to(sessionId).emit('session-error', { message: err.message });
+      delete activeProcesses[sessionId];
+      delete stdoutBuffers[sessionId];
+    });
   });
 
   socket.on('send-message', ({ sessionId, message }) => {
@@ -122,7 +145,7 @@ io.on('connection', (socket) => {
     if (child && child.stdin.writable) {
       child.stdin.write(message + '\n');
     } else {
-      socket.emit('error', 'Session process not running');
+      socket.emit('session-error', { message: 'Session process not running' });
     }
   });
 

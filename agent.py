@@ -97,6 +97,7 @@ def run_shell(cmd: str) -> str:
     err = validate_command(cmd)
     if err:
         return f"BLOCKED: {err}"
+    result = None
     try:
         result = subprocess.run(
             ["sh", "-c", cmd],
@@ -109,9 +110,11 @@ def run_shell(cmd: str) -> str:
         out = "Command timed out after {}s.".format(COMMAND_TIMEOUT)
     if len(out) > OUTPUT_CAP:
         out = out[:OUTPUT_CAP] + "\n... [truncated]"
-    # Log to stderr (host observability)
-    print(json.dumps({"tool": "run_shell", "cmd": cmd, "exit": getattr(result, 'returncode', None),
-                       "out_len": len(out)}), file=sys.stderr)
+    # Log to stderr (host observability) — include output for UI
+    ui_out = out[:2000] if out else "(no output)"
+    print(json.dumps({"tool": "run_shell", "cmd": cmd,
+                       "exit": result.returncode if result else None,
+                       "output": ui_out}), file=sys.stderr, flush=True)
     return out if out.strip() else "(no output)"
 
 

@@ -1,221 +1,174 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
-import { Terminal, UploadCloud, Plus, Send, ChevronDown, ChevronRight, Activity } from 'lucide-react';
+import { UploadCloud, Plus, Send, ChevronRight, FileText } from 'lucide-react';
 
 const SERVER_URL = 'http://localhost:3001';
 
 function App() {
   const [sessions, setSessions] = useState([]);
-  const [activeSessionId, setActiveSessionId] = useState(null);
-  
-  // Create a new tab
+  const [activeId, setActiveId] = useState(null);
+
   const handleNewTab = () => {
-    const newSession = {
-      id: `temp-${Date.now()}`,
-      isTemp: true,
-      name: 'New Session',
-      messages: [],
-      socket: null
-    };
-    setSessions([...sessions, newSession]);
-    setActiveSessionId(newSession.id);
+    const s = { id: `temp-${Date.now()}`, isTemp: true, name: 'New Session', log: [], socket: null };
+    setSessions(prev => [...prev, s]);
+    setActiveId(s.id);
   };
 
-  // Upload file to convert temp session to actual session
-  const handleUpload = async (file, tempSessionId) => {
-    const formData = new FormData();
-    formData.append('logfile', file);
+  const handleUpload = async (file, tempId) => {
+    const form = new FormData();
+    form.append('logfile', file);
     try {
-      const res = await fetch(`${SERVER_URL}/api/sessions`, {
-        method: 'POST',
-        body: formData
-      });
+      const res = await fetch(`${SERVER_URL}/api/sessions`, { method: 'POST', body: form });
       const data = await res.json();
-      
-      const socket = io(SERVER_URL);
-      socket.emit('join-session', { sessionId: data.sessionId });
-      
-      setSessions(prev => prev.map(s => {
-        if (s.id === tempSessionId) {
-          return {
-            id: data.sessionId,
-            isTemp: false,
-            name: data.filename,
-            messages: [{ type: 'system', text: `Session started with ${data.filename}` }],
-            socket
-          };
-        }
-        return s;
-      }));
-      setActiveSessionId(data.sessionId);
-    } catch (err) {
-      console.error('Upload failed:', err);
-    }
+      const sock = io(SERVER_URL);
+      sock.emit('join-session', { sessionId: data.sessionId });
+
+      setSessions(prev => prev.map(s =>
+        s.id === tempId
+          ? { id: data.sessionId, isTemp: false, name: data.filename,
+              log: [{ kind: 'system', text: `Analyzing ${data.filename}` }], socket: sock }
+          : s
+      ));
+      setActiveId(data.sessionId);
+    } catch (e) { console.error('Upload failed', e); }
   };
 
-  const activeSession = sessions.find(s => s.id === activeSessionId);
+  const active = sessions.find(s => s.id === activeId);
 
   return (
     <>
       <div className="sidebar">
         <div className="sidebar-header">
-          <span>Log Analyzer</span>
-          <button className="new-tab-btn" onClick={handleNewTab}>
-            <Plus size={16} />
-          </button>
+          <span>Sessions</span>
+          <button className="new-tab-btn" onClick={handleNewTab}><Plus size={14} /></button>
         </div>
         <div className="tab-list">
           {sessions.map(s => (
-            <div 
-              key={s.id} 
-              className={`tab-item ${activeSessionId === s.id ? 'active' : ''}`}
-              onClick={() => setActiveSessionId(s.id)}
-            >
-              <span>{s.name}</span>
+            <div key={s.id} className={`tab-item ${activeId === s.id ? 'active' : ''}`}
+                 onClick={() => setActiveId(s.id)}>
+              <FileText size={14} className="tab-icon" />
+              <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{s.name}</span>
             </div>
           ))}
         </div>
       </div>
       <div className="main-area">
-        {!activeSession ? (
+        {!active ? (
           <div className="upload-container">
-            <h2 style={{color: 'var(--text-muted)'}}>Select or create a new session</h2>
+            <p style={{color:'var(--text-muted)'}}>Create a session to get started</p>
           </div>
-        ) : activeSession.isTemp ? (
+        ) : active.isTemp ? (
           <div className="upload-container">
             <div className="upload-box">
-              <UploadCloud size={48} color="var(--accent)" style={{marginBottom: 20}} />
-              <h3>Upload Log File</h3>
-              <p style={{color: 'var(--text-muted)', marginTop: 10}}>
-                Upload a log file to spin up a new container and start analyzing.
+              <UploadCloud size={36} color="var(--accent)" style={{marginBottom:16}} />
+              <h3>Upload a log file</h3>
+              <p style={{color:'var(--text-muted)',marginTop:4,fontSize:12}}>
+                A new sandboxed container will be created for this file.
               </p>
               <label className="upload-label">
-                Choose File
-                <input 
-                  type="file" 
-                  onChange={(e) => {
-                    if (e.target.files[0]) handleUpload(e.target.files[0], activeSession.id);
-                  }} 
-                />
+                Choose file
+                <input type="file" onChange={e => { if (e.target.files[0]) handleUpload(e.target.files[0], active.id); }} />
               </label>
             </div>
           </div>
         ) : (
-          <ChatInterface session={activeSession} setSessions={setSessions} />
+          <Chat session={active} setSessions={setSessions} />
         )}
       </div>
     </>
   );
 }
 
-function ChatInterface({ session, setSessions }) {
+
+function Chat({ session, setSessions }) {
   const [input, setInput] = useState('');
-  const [isProcessing, setIsProcessing] = useState(false);
-  const scrollRef = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const endRef = useRef(null);
+
+  // Append an entry to this session's log
+  const append = useCallback((entry) => {
+    setSessions(prev => prev.map(s =>
+      s.id === session.id ? { ...s, log: [...s.log, entry] } : s
+    ));
+  }, [session.id, setSessions]);
+
+  // Update the last tool entry (match by cmd)
+  const completeTool = useCallback((cmd, exit, output) => {
+    setSessions(prev => prev.map(s => {
+      if (s.id !== session.id) return s;
+      const log = [...s.log];
+      for (let i = log.length - 1; i >= 0; i--) {
+        if (log[i].kind === 'tool' && log[i].cmd === cmd && log[i].pending) {
+          log[i] = { ...log[i], pending: false, exit, output };
+          break;
+        }
+      }
+      return { ...s, log };
+    }));
+  }, [session.id, setSessions]);
 
   useEffect(() => {
-    if (!session.socket) return;
-    
-    const handleAgentMessage = (data) => {
-      setSessions(prev => prev.map(s => {
-        if (s.id === session.id) {
-          return { ...s, messages: [...s.messages, { type: 'agent', text: data.text }] };
-        }
-        return s;
-      }));
-    };
+    const sock = session.socket;
+    if (!sock) return;
 
-    const handleAgentToolStart = (data) => {
-      setSessions(prev => prev.map(s => {
-        if (s.id === session.id) {
-          // Add a pending tool call
-          return { ...s, messages: [...s.messages, { type: 'tool', cmd: data.cmd, output: null, pending: true }] };
-        }
-        return s;
-      }));
-    };
+    const onStdout  = (d) => append({ kind: 'agent', text: d.text });
+    const onToolS   = (d) => append({ kind: 'tool', cmd: d.cmd, pending: true, exit: null });
+    const onToolR   = (d) => completeTool(d.cmd, d.exit, d.output || '');
+    const onTurnEnd = ()  => setBusy(false);
+    const onClosed  = ()  => { setBusy(false); append({ kind: 'system', text: 'Session ended.' }); };
+    const onError   = (d) => { setBusy(false); append({ kind: 'system', text: `Error: ${d.message}` }); };
 
-    const handleAgentTool = (data) => {
-      setSessions(prev => prev.map(s => {
-        if (s.id === session.id) {
-          // Find the last pending tool call and update it
-          const msgs = [...s.messages];
-          for (let i = msgs.length - 1; i >= 0; i--) {
-            if (msgs[i].type === 'tool' && msgs[i].pending) {
-              msgs[i] = { ...msgs[i], output: JSON.stringify(data, null, 2), pending: false, exit: data.exit };
-              break;
-            }
-          }
-          return { ...s, messages: msgs };
-        }
-        return s;
-      }));
-    };
-
-    const handleTurnEnd = () => {
-      setIsProcessing(false);
-    };
-
-    session.socket.on('agent-message', handleAgentMessage);
-    session.socket.on('agent-tool-start', handleAgentToolStart);
-    session.socket.on('agent-tool', handleAgentTool);
-    session.socket.on('turn-end', handleTurnEnd);
+    sock.on('agent-stdout', onStdout);
+    sock.on('tool-start',   onToolS);
+    sock.on('tool-result',  onToolR);
+    sock.on('turn-end',     onTurnEnd);
+    sock.on('session-closed', onClosed);
+    sock.on('session-error',  onError);
 
     return () => {
-      session.socket.off('agent-message', handleAgentMessage);
-      session.socket.off('agent-tool-start', handleAgentToolStart);
-      session.socket.off('agent-tool', handleAgentTool);
-      session.socket.off('turn-end', handleTurnEnd);
+      sock.off('agent-stdout', onStdout);
+      sock.off('tool-start',   onToolS);
+      sock.off('tool-result',  onToolR);
+      sock.off('turn-end',     onTurnEnd);
+      sock.off('session-closed', onClosed);
+      sock.off('session-error',  onError);
     };
-  }, [session.socket, session.id, setSessions]);
+  }, [session.socket, append, completeTool]);
 
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [session.messages, isProcessing]);
+  // Auto-scroll
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [session.log, busy]);
 
-  const handleSend = () => {
-    if (!input.trim() || isProcessing) return;
-    const msg = input.trim();
-    
-    setSessions(prev => prev.map(s => {
-      if (s.id === session.id) {
-        return { ...s, messages: [...s.messages, { type: 'user', text: msg }] };
-      }
-      return s;
-    }));
-    
-    setIsProcessing(true);
-    session.socket.emit('send-message', { sessionId: session.id, message: msg });
+  const send = () => {
+    if (!input.trim() || busy) return;
+    append({ kind: 'user', text: input.trim() });
+    setBusy(true);
+    session.socket.emit('send-message', { sessionId: session.id, message: input.trim() });
     setInput('');
   };
 
   return (
     <div className="chat-container">
-      <div className="chat-history" ref={scrollRef}>
-        {session.messages.map((msg, i) => (
-          <MessageBubble key={i} msg={msg} />
-        ))}
-        {isProcessing && (
-          <div style={{display: 'flex', alignItems: 'center', gap: 10, color: 'var(--text-muted)'}}>
-            <Activity size={16} className="animate-spin" />
-            <span className="loading-dots">Agent is thinking</span>
+      <div className="chat-history">
+        {session.log.map((entry, i) => <LogEntry key={i} entry={entry} />)}
+        {busy && (
+          <div className="thinking">
+            <div className="thinking-dots"><span/><span/><span/></div>
+            <span>Agent is thinking</span>
           </div>
         )}
+        <div ref={endRef} />
       </div>
-      <div className="chat-input-container">
+      <div className="chat-input-area">
         <div className="chat-input-box">
-          <input 
-            type="text" 
-            placeholder="Ask a question about the logs..."
+          <input
+            placeholder="Ask about the logs…"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            disabled={isProcessing}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && send()}
+            disabled={busy}
           />
-          <button onClick={handleSend} disabled={isProcessing || !input.trim()}>
-            <Send size={18} />
+          <button onClick={send} disabled={busy || !input.trim()}>
+            <Send size={16} />
           </button>
         </div>
       </div>
@@ -223,41 +176,35 @@ function ChatInterface({ session, setSessions }) {
   );
 }
 
-function MessageBubble({ msg }) {
-  const [isOpen, setIsOpen] = useState(false);
 
-  if (msg.type === 'system') {
-    return <div style={{textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem'}}>{msg.text}</div>;
-  }
-  
-  if (msg.type === 'tool') {
+function LogEntry({ entry }) {
+  const [open, setOpen] = useState(false);
+
+  if (entry.kind === 'system') return <div className="msg-system">{entry.text}</div>;
+  if (entry.kind === 'user')   return <div className="message-group"><div className="msg-user">{entry.text}</div></div>;
+  if (entry.kind === 'agent')  return <div className="msg-agent">{entry.text}</div>;
+
+  if (entry.kind === 'tool') {
+    const statusClass = entry.pending ? 'running' : (entry.exit === 0 ? 'ok' : 'fail');
+    const statusText  = entry.pending ? '⟳ running' : (entry.exit === 0 ? '✓' : `✗ exit ${entry.exit}`);
+
     return (
-      <details className="tool-call" open={isOpen} onClick={(e) => { e.preventDefault(); setIsOpen(!isOpen); }}>
-        <summary>
-          {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <Terminal size={14} />
-          <span>{msg.cmd}</span>
-          {msg.pending && <span className="loading-dots" style={{marginLeft: 'auto'}}>Running</span>}
-          {!msg.pending && msg.exit !== undefined && (
-            <span style={{marginLeft: 'auto', color: msg.exit === 0 ? 'var(--success)' : 'var(--error)'}}>
-              exit {msg.exit}
-            </span>
-          )}
-        </summary>
-        {isOpen && !msg.pending && (
-          <div className="tool-call-content">
-            {msg.output}
+      <div className="tool-row">
+        <div className="tool-header" onClick={() => !entry.pending && setOpen(o => !o)}>
+          <ChevronRight size={12} className={`tool-chevron ${open ? 'open' : ''}`} />
+          <span className="tool-cmd">{entry.cmd}</span>
+          <span className={`tool-status ${statusClass}`}>{statusText}</span>
+        </div>
+        {open && !entry.pending && (
+          <div className="tool-output">
+            {entry.output || '(no output captured)'}
           </div>
         )}
-      </details>
+      </div>
     );
   }
 
-  return (
-    <div className={`chat-bubble ${msg.type}`}>
-      {msg.text}
-    </div>
-  );
+  return null;
 }
 
 export default App;
