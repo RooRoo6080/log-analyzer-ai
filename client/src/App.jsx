@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { UploadCloud, Plus, Send, ChevronRight, FileText } from 'lucide-react';
+import { marked } from 'marked';
+
+// Configure marked options
+marked.setOptions({
+  breaks: true,
+  gfm: true
+});
 
 const SERVER_URL = 'http://localhost:3001';
 
@@ -85,11 +92,26 @@ function Chat({ session, setSessions }) {
   const [busy, setBusy] = useState(false);
   const endRef = useRef(null);
 
-  // Append an entry to this session's log
+  // Append a non-agent entry to this session's log
   const append = useCallback((entry) => {
     setSessions(prev => prev.map(s =>
       s.id === session.id ? { ...s, log: [...s.log, entry] } : s
     ));
+  }, [session.id, setSessions]);
+
+  // Append or accumulate agent stdout
+  const appendAgentText = useCallback((text) => {
+    setSessions(prev => prev.map(s => {
+      if (s.id !== session.id) return s;
+      const log = [...s.log];
+      if (log.length > 0 && log[log.length - 1].kind === 'agent') {
+        const last = log[log.length - 1];
+        log[log.length - 1] = { ...last, text: last.text + '\n' + text };
+      } else {
+        log.push({ kind: 'agent', text });
+      }
+      return { ...s, log };
+    }));
   }, [session.id, setSessions]);
 
   // Update the last tool entry (match by cmd)
@@ -111,7 +133,7 @@ function Chat({ session, setSessions }) {
     const sock = session.socket;
     if (!sock) return;
 
-    const onStdout  = (d) => append({ kind: 'agent', text: d.text });
+    const onStdout  = (d) => appendAgentText(d.text);
     const onToolS   = (d) => append({ kind: 'tool', cmd: d.cmd, pending: true, exit: null });
     const onToolR   = (d) => completeTool(d.cmd, d.exit, d.output || '');
     const onTurnEnd = () => {
@@ -144,7 +166,7 @@ function Chat({ session, setSessions }) {
       sock.off('session-closed', onClosed);
       sock.off('session-error',  onError);
     };
-  }, [session.socket, append, completeTool]);
+  }, [session.socket, append, appendAgentText, completeTool]);
 
   // Auto-scroll
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [session.log, busy]);
@@ -193,7 +215,16 @@ function LogEntry({ entry }) {
 
   if (entry.kind === 'system') return <div className="msg-system">{entry.text}</div>;
   if (entry.kind === 'user')   return <div className="message-group"><div className="msg-user">{entry.text}</div></div>;
-  if (entry.kind === 'agent')  return <div className="msg-agent">{entry.text}</div>;
+  
+  if (entry.kind === 'agent') {
+    const rawHtml = marked.parse(entry.text || '');
+    return (
+      <div 
+        className="msg-agent markdown-content" 
+        dangerouslySetInnerHTML={{ __html: rawHtml }} 
+      />
+    );
+  }
 
   if (entry.kind === 'tool') {
     const statusClass = entry.pending ? 'running' : (entry.exit === 0 ? 'ok' : 'fail');
