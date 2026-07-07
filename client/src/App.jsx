@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
-import { UploadCloud, Plus, Send, ChevronRight, FileText } from 'lucide-react';
+import { UploadCloud, Plus, Send, ChevronRight, FileText, X } from 'lucide-react';
 import { marked } from 'marked';
 
 // Configure marked options
@@ -19,6 +19,24 @@ function App() {
     const s = { id: `temp-${Date.now()}`, isTemp: true, name: 'New Session', log: [], socket: null };
     setSessions(prev => [...prev, s]);
     setActiveId(s.id);
+  };
+
+  const handleCloseTab = (id) => {
+    const s = sessions.find(sess => sess.id === id);
+    if (s && s.socket) {
+      s.socket.disconnect(); // Triggers server-side docker container cleanup
+    }
+
+    const nextSessions = sessions.filter(sess => sess.id !== id);
+    setSessions(nextSessions);
+
+    if (activeId === id) {
+      if (nextSessions.length > 0) {
+        setActiveId(nextSessions[nextSessions.length - 1].id);
+      } else {
+        setActiveId(null);
+      }
+    }
   };
 
   const handleUpload = async (file, tempId) => {
@@ -53,8 +71,14 @@ function App() {
           {sessions.map(s => (
             <div key={s.id} className={`tab-item ${activeId === s.id ? 'active' : ''}`}
                  onClick={() => setActiveId(s.id)}>
-              <FileText size={14} className="tab-icon" />
-              <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{s.name}</span>
+              <FileText size={14} className="tab-icon" style={{flexShrink: 0}} />
+              <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',flex:1}}>{s.name}</span>
+              <button className="close-tab-btn" onClick={(e) => {
+                e.stopPropagation();
+                handleCloseTab(s.id);
+              }}>
+                <X size={12} />
+              </button>
             </div>
           ))}
         </div>

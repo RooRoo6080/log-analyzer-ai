@@ -49,14 +49,17 @@ io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
   socket.on('join-session', ({ sessionId }) => {
+    socket.sessionId = sessionId;
     socket.join(sessionId);
     console.log(`Socket ${socket.id} joined session ${sessionId}`);
 
     if (activeProcesses[sessionId]) return; // already running
 
     const sessionPath = path.join(SESSIONS_DIR, sessionId);
+    const containerName = `log-analyzer-${sessionId}`;
     const dockerArgs = [
       'run', '-i', '--rm',
+      '--name', containerName,
       '-v', `${sessionPath}:/logs:ro`,
       '-v', `${path.join(__dirname, '..', 'openrouter_key.txt')}:/run/secrets/openrouter_key:ro`,
       '--cap-drop=ALL',
@@ -151,6 +154,16 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
+    if (socket.sessionId) {
+      const sessionId = socket.sessionId;
+      const child = activeProcesses[sessionId];
+      if (child) {
+        console.log(`Killing docker container for session ${sessionId}...`);
+        child.kill();
+        // Force stop the container by name immediately to release resources
+        spawn('docker', ['stop', '-t', '0', `log-analyzer-${sessionId}`]);
+      }
+    }
   });
 });
 
