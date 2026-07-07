@@ -5,6 +5,7 @@ const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { spawn } = require('child_process');
 const cors = require('cors');
 
@@ -15,7 +16,7 @@ const io = new Server(server, {
   cors: { origin: '*' }
 });
 
-const SESSIONS_DIR = path.join(__dirname, '..', '.sessions');
+const SESSIONS_DIR = path.join(os.tmpdir(), 'log-analyzer-sessions');
 if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 
 // Multer storage
@@ -133,6 +134,12 @@ io.on('connection', (socket) => {
       io.to(sessionId).emit('session-closed');
       delete activeProcesses[sessionId];
       delete stdoutBuffers[sessionId];
+      try {
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+        console.log(`Cleaned up temp directory for session ${sessionId}`);
+      } catch (e) {
+        console.error(`Failed to clean up temp directory for session ${sessionId}:`, e.message);
+      }
     });
 
     child.on('error', (err) => {
