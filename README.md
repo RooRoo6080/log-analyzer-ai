@@ -100,9 +100,6 @@ User App (React) ◄──► Web Server (Node.js)
                                  └──► Wipes host `/tmp/log-analyzer-sessions/<session-id>/`
 ```
 
-### Q&A: Can we mount files without saving them to the host?
-**No.** Bind mounts require a path that exists on the host filesystem. Docker does not support mounting memory streams or raw socket buffers directly as directories or files. 
-
 To keep the host filesystem clean:
 - Log files are stored in `/tmp/log-analyzer-sessions` (which resides in memory or transient storage on most Linux systems).
 - The web app automatically deletes this session folder immediately when the user disconnects or closes the tab.
