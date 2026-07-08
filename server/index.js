@@ -16,8 +16,18 @@ const io = new Server(server, {
   cors: { origin: '*' }
 });
 
-const SESSIONS_DIR = path.join(os.tmpdir(), 'log-analyzer-sessions');
+const SESSIONS_DIR = path.join(__dirname, '..', 'sessions');
 if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+
+function toHostPath(containerPath) {
+  const hostProto = process.env.HOST_PROJECT_PATH;
+  if (!hostProto) {
+    return containerPath;
+  }
+  // Translate from container absolute path (/app/...) to host absolute path
+  const relative = path.relative('/app', containerPath);
+  return path.join(hostProto, relative);
+}
 
 // Multer storage
 const storage = multer.diskStorage({
@@ -67,8 +77,8 @@ io.on('connection', (socket) => {
     const dockerArgs = [
       'run', '-i', '--rm',
       '--name', containerName,
-      '-v', `${sessionPath}:/logs:ro`,
-      '-v', `${path.join(__dirname, '..', 'openrouter_key.txt')}:/run/secrets/openrouter_key:ro`,
+      '-v', `${toHostPath(sessionPath)}:/logs:ro`,
+      '-v', `${toHostPath(path.join(__dirname, '..', 'openrouter_key.txt'))}:/run/secrets/openrouter_key:ro`,
       '--cap-drop=ALL',
       '--security-opt=no-new-privileges:true',
       'log-analyzer-ai-agent'
