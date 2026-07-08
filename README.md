@@ -1,96 +1,139 @@
-# Log Analyzer Agent
+# Log Analyzer AI: Technical Guide & Deployment Manual
 
-A sandboxed LLM agent that answers natural-language questions about
-Terraform/CI log files. Runs in Docker, uses OpenRouter, exposes only
-read-only shell commands to the model.
+A sandboxed, LLM-powered agent designed to answer natural-language questions about Terraform and CI log files. It uses a deterministic shell as its only tool, citing precise files and line numbers for every claim.
 
-## Quick start
+This repository consists of:
+1. **The Sandbox Agent Container**: A secure, stripped-down Alpine Linux image containing core POSIX utilities (`grep`, `awk`, `sed`, etc.) and a Python agent wrapper (`agent.py`).
+2. **The Web Orchestrator**: A Node.js Express server + React frontend that manages the multi-tab interface, log uploads, and sandbox container lifecycles.
 
+---
+
+## 1. Quick Start (Development)
+
+### Prerequisites
+- Docker Engine installed.
+- An OpenRouter API key.
+
+### Setup and Start
+1. Create a file named `openrouter_key.txt` in the root directory and paste your OpenRouter API key:
+   ```bash
+   echo "sk-or-..." > openrouter_key.txt
+   ```
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Build the core sandbox agent image:
+   ```bash
+   docker build -t log-analyzer-ai-agent .
+   ```
+4. Start both the Node backend and React frontend concurrently:
+   ```bash
+   npm start
+   ```
+5. Open your browser to **[http://localhost:5173](http://localhost:5173)** to access the dashboard.
+
+---
+
+## 2. Using the Sandbox Agent Alone (No Orchestrator)
+
+If you do not want to use the web application wrapper and want to run the sandbox agent directly from your terminal or script:
+
+### Build the Image
 ```bash
-# 1. Put your OpenRouter API key in a file
-echo "sk-or-..." > openrouter_key.txt
-
-# 2. Put logs to analyze in ./sample-logs/
-mkdir -p sample-logs
-cp /path/to/your/terraform/*.log sample-logs/
-
-# 3. Build & run
-docker compose run --rm agent "What errors occurred in the last plan?"
+docker build -t log-analyzer-ai-agent .
 ```
 
-Interactive mode (REPL):
-
+### Run in Interactive CLI Mode
 ```bash
-docker compose run --rm agent
+docker run -it --rm \
+  -v /path/to/your/logs:/logs:ro \
+  -v ./openrouter_key.txt:/run/secrets/openrouter_key:ro \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  log-analyzer-ai-agent
 ```
 
-## Point at different logs
-
-Change the volume mount in `docker-compose.yml`:
-
-```yaml
-volumes:
-  - /your/actual/logs:/logs:ro
-```
-
-Or override at runtime:
-
+### Run with a Direct Question
 ```bash
-docker compose run --rm -v /path/to/logs:/logs:ro agent "summarize failures"
+docker run --rm \
+  -v /path/to/your/logs:/logs:ro \
+  -v ./openrouter_key.txt:/run/secrets/openrouter_key:ro \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  log-analyzer-ai-agent "Which resources failed during the apply step?"
 ```
 
-## Change the model
+---
 
-Edit `config.json`:
+## 3. Custom Orchestration (Integrating Into Other Contexts)
 
-```json
-{
-  "model": "deepseek/deepseek-chat-v3-0324",
-  "temperature": 0.2,
-  "max_tokens": 2048
-}
-```
+If you wish to integrate the `log-analyzer-ai-agent` sandbox container into a custom orchestrator (e.g., a Python backend, Go service, or Slack bot), the container exposes a simple **STDIO stream interface**:
 
-Any model on [OpenRouter](https://openrouter.ai/models) works.
+### Integration Protocol
+1. **Spawn**: Start the container with interactive `stdin` open (`docker run -i ... log-analyzer-ai-agent`).
+2. **Write**: Write the user's question to the container's `stdin` (terminated by a newline `\n`).
+3. **Read Agent Output (stdout)**:
+   - Capture `stdout` text and stream it to your end-user.
+   - Stop reading when you receive the line `__TURN_END__`.
+4. **Read Tool Output (stderr)**:
+   - When the agent invokes its tool, it prints a line to `stderr`:
+     `▸ run_shell: <command>`
+   - When the tool completes or gets blocked, the agent prints a single-line JSON log to `stderr`:
+     `{"tool": "run_shell", "cmd": "<command>", "exit": <exit_code>, "output": "<first_2000_chars_of_output>"}`
+   - Use these events to display live execution metrics (like collapsible "Command executed" dropdowns) in your UI.
 
-## Egress firewall (production)
+---
 
-After `docker compose up -d`, lock egress to OpenRouter only:
-
-```bash
-sudo bash setup-network.sh
-```
-
-This adds iptables rules so the container can only reach `openrouter.ai:443`.
-Requires Linux with iptables. On macOS (Docker Desktop), the VM handles
-networking differently — the read-only mount + dropped caps are still enforced.
-
-## What NOT to loosen
-
-| Setting | Why it matters |
-|---|---|
-| `-v ...:/logs:ro` | Prevents any write to your logs, even if the blocklist misses something |
-| `read_only: true` | Immutable container filesystem |
-| `cap_drop: ALL` | No privilege escalation |
-| `setup-network.sh` | Without it, a prompt-injection could exfiltrate log data |
-| Path check in `agent.py` | Blocks `../../etc/passwd` style escapes |
-
-## Architecture
+## 4. Architecture and Data Flow
 
 ```
-Host
- └── docker compose run
-      ├── read-only rootfs (tmpfs /tmp, noexec)
-      ├── /logs:ro bind mount
-      ├── /run/secrets/openrouter_key (mounted file, not env var)
-      ├── cap_drop=ALL, no-new-privileges
-      ├── 256MB memory, 0.5 CPU, 64 PIDs
-      └── agent.py
-           ├── REPL / CLI
-           ├── OpenRouter chat (via curl)
-           └── run_shell tool
-                ├── blocklist (binaries, flags, redirects)
-                ├── path check (must stay under /logs)
-                ├── 10s timeout
-                └── 8000 char output cap
+User App (React) ◄──► Web Server (Node.js) 
+                         │
+                         ├──► Writes uploaded logs to Host OS `/tmp/log-analyzer-sessions/<session-id>/`
+                         ├──► Spawns container via host Docker socket
+                         │       docker run --name log-analyzer-<session-id>
+                         │       -v /tmp/log-analyzer-sessions/<session-id>:/logs:ro
+                         │
+                         └──► Disconnect/Teardown
+                                 ├──► docker stop -t 0 log-analyzer-<session-id>
+                                 └──► Wipes host `/tmp/log-analyzer-sessions/<session-id>/`
 ```
+
+### Q&A: Can we mount files without saving them to the host?
+**No.** Bind mounts require a path that exists on the host filesystem. Docker does not support mounting memory streams or raw socket buffers directly as directories or files. 
+
+To keep the host filesystem clean:
+- Log files are stored in `/tmp/log-analyzer-sessions` (which resides in memory or transient storage on most Linux systems).
+- The web app automatically deletes this session folder immediately when the user disconnects or closes the tab.
+
+---
+
+## 5. Security Model & Safeguards
+
+The sandbox container has layers of safety to prevent malicious queries:
+- **Immutable Log Volume**: Mounted with `:ro` (read-only). The files cannot be deleted, modified, or overwritten, even if the agent is injected.
+- **Rootless/Capability Limits**: Spawned with `--cap-drop=ALL` and `--security-opt=no-new-privileges:true`. No root privilege escalation is possible.
+- **Python-level Validator Blocklist**:
+  - **Banned Binaries**: `cat`, `rm`, `mv`, `cp`, `wget`, `curl`, `ssh`, `python`, `sh`, `bash`, `pip`, etc.
+  - **Banned Flags**: `-delete`, `-exec`, `-fprintf`, `--write`, `-w`.
+  - **Escape Prevention**: Any path that attempts to escape `/logs` or `/dev/null` (e.g. using `../../`) is immediately blocked.
+  - **Redirection Prevention**: File outputs using `>` or `>>` are blocked.
+- **Strict Resources**: Memory is capped at `256m`, CPU is limited to `0.5`, PIDs are capped at `64`.
+
+---
+
+## 6. Enterprise Container Deployment
+
+To run the full multi-user web orchestrator in a production environment:
+
+1. **Build Sandbox Agent Image**:
+   ```bash
+   docker build -t log-analyzer-ai-agent .
+   ```
+2. **Build and Run Orchestrator**:
+   Use the provided `docker-compose.yml` to package and run the Node/React application:
+   ```bash
+   docker compose up --build -d
+   ```
+   *Note: The orchestrator mounts `/var/run/docker.sock` to enable Docker-outside-of-Docker container spawning.*
